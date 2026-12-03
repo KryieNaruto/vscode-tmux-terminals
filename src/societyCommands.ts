@@ -10,6 +10,11 @@ import { TerminalManager } from './terminalManager';
 import { messagesPath, sendScriptPath } from './messaging';
 import { taskFilePath, taskScriptPath } from './taskLine';
 import { devRequestScriptPath, devRequestsPath } from './devRequest';
+import { SocietyTask, findAbnormalRoles, resumePrompt, RoleLiveness } from './core/abnormal';
+import { readName, terminalIdFor } from './societyObserve';
+import { isClaudeCommand } from './core/claude';
+import { readTasks } from './taskLine';
+import { TmuxClient } from './tmuxClient';
 
 /**
  * 用户可手动添加的层级，顺序即选择框里的展示顺序（产品经理 → 架构师 → 开发组组长）。
@@ -35,6 +40,7 @@ export class SocietyCommands {
     private readonly societyStore: SocietyStore,
     private readonly store: EntryStore,
     private readonly manager: TerminalManager,
+    private readonly tmux: TmuxClient,
   ) {}
 
   /** 新建 society：问名字和根目录，任一取消则整体取消。 */
@@ -236,6 +242,77 @@ export class SocietyCommands {
       if (i > 0) await new Promise((r) => setTimeout(r, RECOVER_GAP_MS));
       await this.openRole(society.roles[i]);
     }
+  }
+
+  /**
+   * 恢复异常中止的任务。
+   *
+   * 1) 识别：有 doing 任务，且能接它的角色全部离线（tmux 会话不在、或前台不是 claude）。
+   * 2) 确认：列出角色与任务，用户点「恢复」才动手。
+   * 3) 恢复：逐个 openRole 重建会话并 --resume 原对话，等 claude 就绪后发恢复提示词。
+   *
+   * 提示词的两条硬要求来自用户：保留原有任务项（一个都不能少）、保持团队模式
+   * （继续委派给下级 agent，不自己接手团队 agent 的工作）。
+   */
+  async recoverAbnormal(society?: Society): Promise<void> {
+    const targets = society !== undefined ? [society] : this.societyStore.load();
+    if (targets.length === 0) {
+      void vscode.window.showInformationMessage('还没有 society');
+      return;
+    }
+    const entries = await this.store.load();
+    const alive = new Set(await this.tmux.listSessions());
+    const findings: Array<{ role: SocietyRole; tasks: SocietyTask[] }> = [];
+    for (const s of targets) {
+      const liveness: RoleLiveness[] = [];
+      for (const role of s.roles) {
+        const session = terminalIdFor(role, entries);
+        const online =
+          session.length > 0 &&
+          alive.has(session) &&
+          isClaudeCommand(await this.tmux.currentCommand(session));
+        liveness.push({ role, online });
+      }
+      for (const a of findAbnormalRoles(liveness, readTasks(s.rootDir))) {
+        findings.push({ role: a.role, tasks: a.tasks });
+      }
+    }
+    if (findings.length === 0) {
+      void vscode.window.showInformationMessage('未发现异常中止的任务。');
+      return;
+    }
+
+    const nameOf = (role: SocietyRole): string => role.name || readName(role) || role.duty;
+    const lines = findings.map(
+      (f) => `${nameOf(f.role)}（${levelLabel(f.role.level)}）：${f.tasks.map((t) => `[${t.status}] ${t.title}`).join('；')}`,
+    );
+    const pick = await vscode.window.showWarningMessage(
+      `检测到 ${findings.length} 个角色异常中止：\n${lines.join('\n')}\n\n恢复会重建会话、接回原对话，并发送恢复提示词。`,
+      { modal: true },
+      '恢复',
+    );
+    if (pick !== '恢复') return;
+
+    let ok = 0;
+    const failed: string[] = [];
+    for (let i = 0; i < findings.length; i++) {
+      const f = findings[i];
+      if (i > 0) await new Promise((r) => setTimeout(r, RECOVER_GAP_MS));
+      try {
+        await this.openRole(f.role);
+        const session = terminalIdFor(f.role, await this.store.load());
+        // 等 claude 就绪的事交给 sendPromptWhenReady（它会轮询）；这里只兜空会话。
+        const sent =
+          session.length > 0 &&
+          (await this.manager.sendPromptWhenReady(session, resumePrompt(f.role, f.tasks)));
+        if (sent) ok++;
+        else failed.push(nameOf(f.role));
+      } catch {
+        failed.push(nameOf(f.role));
+      }
+    }
+    const tail = failed.length > 0 ? `；未送达：${failed.join('、')}` : '';
+    void vscode.window.showInformationMessage(`已恢复 ${ok}/${findings.length} 个角色并发送恢复提示词${tail}。`);
   }
 
   /** 删除一个角色：先弹确认，再删对应终端条目（含在跑会话），最后从 society 移除角色。 */

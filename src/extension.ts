@@ -12,7 +12,10 @@ import { ActivityTracker } from './activityTracker';
 import { TaskTitleCache } from './taskTitles';
 import { sessionNameFor } from './core/tmux';
 import { Log } from './log';
-import { findConversationFile } from './conversationFiles';
+import { findConversationFile, readConversationTail } from './conversationFiles';
+import { isClaudeCommand } from './core/claude';
+import { recoveryPrompt, turnLooksInterrupted } from './core/interrupt';
+import { SessionSlot, TerminalEntry } from './core/types';
 import { expandHome } from './core/paths';
 import { SessionPreviewController } from './sessionPreview';
 import { SocietyStore } from './societyStore';
@@ -201,7 +204,7 @@ function activateInner(context: vscode.ExtensionContext, log: Log): void {
     },
   );
   const societyProvider = new SocietyTreeProvider(societyStore);
-  const societyCommands = new SocietyCommands(societyStore, store, manager);
+  const societyCommands = new SocietyCommands(societyStore, store, manager, tmux);
   const societyView = vscode.window.createTreeView('tmuxTerminals.society', {
     treeDataProvider: societyProvider,
   });
@@ -826,6 +829,70 @@ function activateInner(context: vscode.ExtensionContext, log: Log): void {
     await poll();
   });
 
+  // 「恢复异常」：找出「会话已死、但最后一轮没跑完」的槽，恢复并发送续接提示词。
+  // 判定不依赖内存状态：死没死看 tmux / claude 进程，最后一轮跑完没有看
+  // transcript 尾部（core/interrupt.ts）—— 扩展宿主重建、机器重启都照样认得出。
+  reg('tmuxTerminals.recoverAbnormal', async () => {
+    const entries = await store.load();
+    const sessions = new Set(await tmux.listSessions());
+    const home = manager.home();
+    const broken: Array<{ entry: TerminalEntry; slot: SessionSlot }> = [];
+    for (const entry of entries) {
+      for (const slot of entry.sessions) {
+        if (slot.conversationId === undefined) continue;
+        const session = sessionNameFor(slot.id);
+        const online =
+          sessions.has(session) && isClaudeCommand(await tmux.currentCommand(session));
+        if (online) continue;
+        const text = await readConversationTail(
+          home,
+          slot.conversationId,
+          expandHome(entry.cwd, home),
+        );
+        if (text !== undefined && turnLooksInterrupted(text)) broken.push({ entry, slot });
+      }
+    }
+    if (broken.length === 0) {
+      void vscode.window.showInformationMessage('未发现异常中止的任务。');
+      return;
+    }
+    const lines = broken.map((b) => {
+      const title = titles.peek(b.slot.conversationId);
+      return title === undefined ? `「${b.entry.name}」` : `「${b.entry.name}」：${title}`;
+    });
+    const pick = await vscode.window.showWarningMessage(
+      `检测到 ${broken.length} 个异常中止的终端：\n${lines.join('\n')}\n\n恢复会重建/接回会话，并发送续接提示词（保留原任务项、保持团队模式）。`,
+      { modal: true },
+      '恢复',
+    );
+    if (pick !== '恢复') return;
+
+    let ok = 0;
+    const failed: string[] = [];
+    for (let i = 0; i < broken.length; i++) {
+      const b = broken[i];
+      if (i > 0) await new Promise((r) => setTimeout(r, 50));
+      try {
+        await manager.openSession(b.entry, b.slot);
+        const sent = await manager.sendPromptWhenReady(
+          sessionNameFor(b.slot.id),
+          recoveryPrompt(titles.peek(b.slot.conversationId)),
+        );
+        if (sent) ok++;
+        else failed.push(b.entry.name);
+      } catch {
+        failed.push(b.entry.name);
+      }
+    }
+    const notSent = failed.length > 0 ? `；未送达：${failed.join('、')}` : '';
+    void vscode.window.showInformationMessage(
+      `已恢复 ${ok}/${broken.length} 个终端并发送续接提示词${notSent}。`,
+    );
+    await poll();
+    provider.refresh();
+    batchProvider.refresh();
+  });
+
   reg('tmuxTerminals.clearAllAutoRestore', async () => {
     await manager.clearAllAutoRestore();
     provider.refresh();
@@ -928,6 +995,14 @@ function activateInner(context: vscode.ExtensionContext, log: Log): void {
       await societyCommands.recoverSociety(arg.society);
       await writeRosters();
     }
+  });
+
+  // 「恢复异常」：识别 doing 任务但负责角色已掉线的情况，恢复会话并发送恢复提示词。
+  // 从标题栏点进来时没有 tree item 参数 —— 此时扫描全部 society。
+  reg('tmuxTerminals.societyRecoverAbnormal', async (arg: unknown) => {
+    await societyCommands.recoverAbnormal(arg instanceof SocietyTreeItem ? arg.society : undefined);
+    societyProvider.refresh();
+    await writeRosters();
   });
 
   reg('tmuxTerminals.societyRemoveRole', async (arg: unknown) => {

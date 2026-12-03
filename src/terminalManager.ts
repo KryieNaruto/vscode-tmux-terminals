@@ -1007,6 +1007,36 @@ export class TerminalManager {
   }
 
   /**
+   * 等 claude 起来后往会话里发一条提示（send-keys 字面量 + Enter）。
+   *
+   * **只能单行**：send-keys 里的换行等同 Enter，多行会被拆成多条用户消息。
+   * 调用方负责把提示压成一行（见 core/abnormal.ts 的 resumePrompt）。
+   *
+   * 判据用「连续两次看到 claude 在前台」而不是一看到就发：刚 --resume 时
+   * 进程已起、TUI 还没画完，立刻打字可能丢在启动期。返回 false = 超时没等到。
+   */
+  async sendPromptWhenReady(session: string, text: string, timeoutMs = 60000): Promise<boolean> {
+    if (!(await this.tmux.hasSession(session))) return false;
+    const deadline = Date.now() + timeoutMs;
+    let seen = false;
+    while (Date.now() < deadline) {
+      if (isClaudeCommand(await this.tmux.currentCommand(session))) {
+        if (seen) {
+          await this.tmux.sendLiteral(session, text);
+          await this.tmux.sendEnter(session);
+          return true;
+        }
+        seen = true;
+        await new Promise((r) => setTimeout(r, 2000));
+        continue;
+      }
+      seen = false;
+      await new Promise((r) => setTimeout(r, 500));
+    }
+    return false;
+  }
+
+  /**
    * 发完 `--resume` 后盯一眼 pane：claude 找不到那条对话时会打印
    * `No conversation found` 然后退出，pane 退回裸 shell。不主动看的话，
    * 用户只会觉得「又没接上」，无从知道原因，也无从知道该怎么办。

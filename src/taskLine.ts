@@ -1,5 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
+import { SocietyTask } from './core/abnormal';
 
 /** 任务线脚本路径。AI 用 `python3 <此路径> ...` 读写任务，禁止直接改 tasks.json。 */
 export function taskScriptPath(rootDir: string): string {
@@ -120,4 +121,14 @@ export function ensureTaskScript(rootDir: string): void {
   }
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, content, 'utf8');
+}
+
+/** 读 tasks.json（由 task.py 写入）。文件不存在/解析失败 → []，绝不抛。 */
+export function readTasks(rootDir: string): SocietyTask[] {
+  try {
+    const data = JSON.parse(fs.readFileSync(taskFilePath(rootDir), 'utf8')) as { tasks?: SocietyTask[] };
+    return Array.isArray(data.tasks) ? data.tasks : [];
+  } catch {
+    return [];
+  }
 }

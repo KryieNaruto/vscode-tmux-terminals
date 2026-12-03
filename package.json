@@ -2,7 +2,7 @@
   "name": "vscode-tmux-terminals",
   "displayName": "Tmux Terminals",
   "description": "一键恢复 Remote-SSH 断开后的终端工作区",
-  "version": "0.2.28",
+  "version": "0.2.30",
   "publisher": "KryieNaruto",
   "license": "MIT",
   "repository": {
@@ -118,6 +118,11 @@
         "icon": "$(history)"
       },
       {
+        "command": "tmuxTerminals.recoverAbnormal",
+        "title": "恢复异常",
+        "icon": "$(warning)"
+      },
+      {
         "command": "tmuxTerminals.restartAll",
         "title": "重启全部参与恢复的终端",
         "icon": "$(debug-restart)"
@@ -211,6 +216,11 @@
         "icon": "$(history)"
       },
       {
+        "command": "tmuxTerminals.societyRecoverAbnormal",
+        "title": "恢复异常（协作）",
+        "icon": "$(warning)"
+      },
+      {
         "command": "tmuxTerminals.societyRemoveRole",
         "title": "删除角色",
         "icon": "$(trash)"
@@ -224,29 +234,34 @@
           "group": "navigation@1"
         },
         {
-          "command": "tmuxTerminals.restartAll",
+          "command": "tmuxTerminals.recoverAbnormal",
           "when": "view == tmuxTerminals.list",
           "group": "navigation@2"
         },
         {
-          "command": "tmuxTerminals.clearAllAutoRestore",
+          "command": "tmuxTerminals.restartAll",
           "when": "view == tmuxTerminals.list",
           "group": "navigation@3"
         },
         {
-          "command": "tmuxTerminals.add",
+          "command": "tmuxTerminals.clearAllAutoRestore",
           "when": "view == tmuxTerminals.list",
           "group": "navigation@4"
         },
         {
-          "command": "tmuxTerminals.refresh",
+          "command": "tmuxTerminals.add",
           "when": "view == tmuxTerminals.list",
           "group": "navigation@5"
         },
         {
-          "command": "tmuxTerminals.societyEnter",
+          "command": "tmuxTerminals.refresh",
           "when": "view == tmuxTerminals.list",
           "group": "navigation@6"
+        },
+        {
+          "command": "tmuxTerminals.societyEnter",
+          "when": "view == tmuxTerminals.list",
+          "group": "navigation@7"
         },
         {
           "command": "tmuxTerminals.societyLeave",
@@ -262,6 +277,11 @@
           "command": "tmuxTerminals.societyRecover",
           "when": "view == tmuxTerminals.society",
           "group": "navigation@3"
+        },
+        {
+          "command": "tmuxTerminals.societyRecoverAbnormal",
+          "when": "view == tmuxTerminals.society",
+          "group": "navigation@4"
         },
         {
           "command": "tmuxTerminals.batchSetCcr",
@@ -389,6 +409,10 @@
         {
           "command": "tmuxTerminals.batchToggleFolder",
           "when": "false"
+        },
+        {
+          "command": "tmuxTerminals.societyRecoverAbnormal",
+          "when": "tmuxTerminals.societyMode"
         }
       ]
     },

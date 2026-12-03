@@ -184,6 +184,16 @@ export async function findConversationFile(
   return hits.find((f): f is string => f !== undefined);
 }
 
+/** 读一条对话的尾部（TAIL_BYTES 窗口）；找不到对话文件 → undefined。 */
+export async function readConversationTail(
+  home: string,
+  id: string,
+  cwd: string,
+): Promise<string | undefined> {
+  const file = await findConversationFile(home, id, cwd);
+  return file === undefined ? undefined : readTail(file, TAIL_BYTES);
+}
+
 /**
  * 按 id 直查这条对话存在于哪些 cwd 下。
  *
