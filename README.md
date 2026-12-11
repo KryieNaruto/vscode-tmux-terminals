@@ -333,6 +333,10 @@ npm run compile
 
 按 F5 启动 Extension Development Host 调试。
 
+> 当前开发环境为 **Ubuntu 24.04**：Node/npm 已装。`npm test` 含 tmux 集成测试，
+> 需要本机可用的 `tmux`（未装时 `sudo apt install tmux`）；纯逻辑单测不依赖 tmux。
+> 扩展本身要跑在远端（见上文 `extensionKind: workspace`），它调用的是**远端**的 tmux。
+
 ## License
 
 MIT

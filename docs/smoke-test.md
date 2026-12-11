@@ -7,6 +7,9 @@
 
 在一个**已连接远端**的 VS Code 窗口里装好 `.vsix`，重载窗口。
 
+远端（Linux，当前环境为 Ubuntu 24.04）需要可用的 `tmux`；未装时 `sudo apt install tmux`。
+本地开发机是否装 tmux 不影响扩展使用，只影响 `npm test` 的 tmux 集成测试。
+
 ## 清单
 
 - [ ] 侧边栏出现「我的终端」图标，点开显示空清单与「点击 + 添加」
